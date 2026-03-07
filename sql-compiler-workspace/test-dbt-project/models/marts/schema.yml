@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: orders
+    description: One row per order, joined with customer details
+    columns:
+      - name: order_id
+        description: Unique order identifier
+      - name: customer_id
+        description: Foreign key to customers
+      - name: first_name
+        description: Customer first name
+      - name: last_name
+        description: Customer last name
+      - name: email
+        description: Customer email address
+      - name: status
+        description: Order status (placed, shipped, completed, return_pending, returned)
+      - name: amount
+        description: Order total in dollars
+      - name: order_date
+        description: Date the order was placed
+
+  - name: customer_orders
+    description: One row per customer with aggregated order metrics
+    columns:
+      - name: customer_id
+        description: Unique customer identifier
+      - name: first_name
+        description: Customer first name
+      - name: last_name
+        description: Customer last name
+      - name: email
+        description: Customer email address
+      - name: total_orders
+        description: Total number of orders placed by this customer
+      - name: total_spent
+        description: Total dollar amount spent by this customer
+      - name: first_order_date
+        description: Date of the customer's first order
+      - name: most_recent_order_date
+        description: Date of the customer's most recent order

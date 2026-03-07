@@ -1,0 +1,27 @@
+{
+  "eval_id": 3,
+  "eval_name": "eval-schema-explore",
+  "prompt": "Using the dbt project at /Users/anhdong/Documents/repo/ai_skills/sql-compiler-workspace/test-dbt-project, what tables and models are available? And what does the orders model depend on?",
+  "assertions": [
+    {
+      "name": "lists_all_four_models",
+      "description": "Response mentions all 4 models: stg_orders, stg_customers, orders, customer_orders"
+    },
+    {
+      "name": "identifies_orders_deps_stg_orders",
+      "description": "Response states that the orders model depends on (refs) stg_orders"
+    },
+    {
+      "name": "identifies_orders_deps_stg_customers",
+      "description": "Response states that the orders model depends on (refs) stg_customers"
+    },
+    {
+      "name": "mentions_raw_sources",
+      "description": "Response mentions the raw sources (raw.orders and/or raw.customers)"
+    },
+    {
+      "name": "uses_parse_script",
+      "description": "Response was produced by actually running the parse_dbt_project.py script (not just guessing from file names)"
+    }
+  ]
+}

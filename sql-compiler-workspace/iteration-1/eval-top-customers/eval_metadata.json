@@ -1,0 +1,31 @@
+{
+  "eval_id": 1,
+  "eval_name": "eval-top-customers",
+  "prompt": "Using the dbt project at /Users/anhdong/Documents/repo/ai_skills/sql-compiler-workspace/test-dbt-project, show me the top 5 customers by total amount spent.",
+  "assertions": [
+    {
+      "name": "sql_code_block_present",
+      "description": "Response contains a SQL code block (```sql ... ```)"
+    },
+    {
+      "name": "uses_customer_orders_model",
+      "description": "Generated SQL references the customer_orders model (e.g. customer_orders or public.customer_orders)"
+    },
+    {
+      "name": "orders_by_total_spent_desc",
+      "description": "SQL contains ORDER BY total_spent DESC (or equivalent)"
+    },
+    {
+      "name": "has_limit_5",
+      "description": "SQL contains LIMIT 5"
+    },
+    {
+      "name": "schema_qualified_table",
+      "description": "SQL uses a schema-qualified table name (schema.table), not a bare table name"
+    },
+    {
+      "name": "truncation_notice_present",
+      "description": "Response mentions that results are limited/truncated (even if no DB results, skill response should note the 100-row limit policy)"
+    }
+  ]
+}

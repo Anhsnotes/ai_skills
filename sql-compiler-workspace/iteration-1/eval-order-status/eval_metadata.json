@@ -1,0 +1,27 @@
+{
+  "eval_id": 2,
+  "eval_name": "eval-order-status",
+  "prompt": "Using the dbt project at /Users/anhdong/Documents/repo/ai_skills/sql-compiler-workspace/test-dbt-project, how many orders are in each status? Show me the breakdown.",
+  "assertions": [
+    {
+      "name": "sql_code_block_present",
+      "description": "Response contains a SQL code block (```sql ... ```)"
+    },
+    {
+      "name": "uses_orders_model",
+      "description": "Generated SQL references the orders model (e.g. orders or public.orders or analytics.orders)"
+    },
+    {
+      "name": "has_group_by_status",
+      "description": "SQL groups by status column"
+    },
+    {
+      "name": "has_count_aggregation",
+      "description": "SQL uses COUNT() to count orders per status"
+    },
+    {
+      "name": "schema_qualified_table",
+      "description": "SQL uses a schema-qualified table name (schema.table), not a bare table name"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "eval_id": 3,
+  "eval_name": "eval-schema-explore",
+  "configuration": "with_skill",
+  "expectations": [
+    {
+      "text": "lists_all_four_models: Response mentions stg_orders, stg_customers, orders, customer_orders",
+      "passed": true,
+      "evidence": "Response lists all 4 models in tables with full_table_name, descriptions, and columns"
+    },
+    {
+      "text": "identifies_orders_deps_stg_orders: States orders depends on stg_orders",
+      "passed": true,
+      "evidence": "Shows ref('stg_orders') \u2192 jaffle_shop.staging.stg_orders in the dependency tree"
+    },
+    {
+      "text": "identifies_orders_deps_stg_customers: States orders depends on stg_customers",
+      "passed": true,
+      "evidence": "Shows ref('stg_customers') \u2192 jaffle_shop.staging.stg_customers in the dependency tree"
+    },
+    {
+      "text": "mentions_raw_sources: Mentions raw.orders and/or raw.customers",
+      "passed": true,
+      "evidence": "Lists jaffle_shop.raw.orders and jaffle_shop.raw.customers with descriptions and columns"
+    },
+    {
+      "text": "uses_parse_script: Actually ran parse_dbt_project.py to get info",
+      "passed": false,
+      "evidence": "Bash execution was denied in the test environment; agent read files manually instead. Skill instructs using the parse script but it was not executed."
+    }
+  ],
+  "summary": {
+    "passed": 4,
+    "failed": 1,
+    "total": 5,
+    "pass_rate": 0.8
+  }
+}

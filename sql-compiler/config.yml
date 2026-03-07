@@ -1,0 +1,19 @@
+# dbt SQL Compiler - Configuration
+#
+# repo_url: Git URL of your dbt project, OR "local" if it's already on disk.
+#   - "local" → uses the current working directory when the skill runs
+#   - A git URL → clones fresh each session to a temp directory
+#
+# Examples:
+#   repo_url: "local"
+#   repo_url: "https://github.com/yourorg/your-dbt-project.git"
+#   repo_url: "git@github.com:yourorg/your-dbt-project.git"
+
+repo_url: "local"
+
+# profile_name: Profile to use from ~/.dbt/profiles.yml
+# Defaults to the profile name specified in dbt_project.yml, then falls back to the first profile found.
+# profile_name: "my_project"
+
+# result_limit: Maximum rows to return per query. Default 100.
+result_limit: 100

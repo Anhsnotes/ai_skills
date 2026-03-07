@@ -1,0 +1,333 @@
+{
+  "metadata": {
+    "skill_name": "sql-compiler",
+    "skill_path": "<path/to/skill>",
+    "executor_model": "<model-name>",
+    "analyzer_model": "<model-name>",
+    "timestamp": "2026-03-07T05:23:16Z",
+    "evals_run": [
+      1,
+      2,
+      3
+    ],
+    "runs_per_configuration": 3
+  },
+  "runs": [
+    {
+      "eval_id": 2,
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 1.0,
+        "passed": 5,
+        "failed": 0,
+        "total": 5,
+        "time_seconds": 47.8,
+        "tokens": 15182,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "sql_code_block_present: Response contains a SQL code block",
+          "passed": true,
+          "evidence": "Response contains a ```sql block"
+        },
+        {
+          "text": "uses_orders_model: SQL references the orders model",
+          "passed": true,
+          "evidence": "Uses analytics.orders \u2014 correct schema-qualified name from profiles.yml"
+        },
+        {
+          "text": "has_group_by_status: SQL groups by status",
+          "passed": true,
+          "evidence": "Query has GROUP BY status"
+        },
+        {
+          "text": "has_count_aggregation: SQL uses COUNT()",
+          "passed": true,
+          "evidence": "Query has COUNT(*) AS order_count"
+        },
+        {
+          "text": "schema_qualified_table: SQL uses schema.table format",
+          "passed": true,
+          "evidence": "Uses analytics.orders (correct)"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": 3,
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.8,
+        "passed": 4,
+        "failed": 1,
+        "total": 5,
+        "time_seconds": 0.0,
+        "tokens": 0,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "lists_all_four_models: Response mentions stg_orders, stg_customers, orders, customer_orders",
+          "passed": true,
+          "evidence": "Response lists all 4 models in tables with full_table_name, descriptions, and columns"
+        },
+        {
+          "text": "identifies_orders_deps_stg_orders: States orders depends on stg_orders",
+          "passed": true,
+          "evidence": "Shows ref('stg_orders') \u2192 jaffle_shop.staging.stg_orders in the dependency tree"
+        },
+        {
+          "text": "identifies_orders_deps_stg_customers: States orders depends on stg_customers",
+          "passed": true,
+          "evidence": "Shows ref('stg_customers') \u2192 jaffle_shop.staging.stg_customers in the dependency tree"
+        },
+        {
+          "text": "mentions_raw_sources: Mentions raw.orders and/or raw.customers",
+          "passed": true,
+          "evidence": "Lists jaffle_shop.raw.orders and jaffle_shop.raw.customers with descriptions and columns"
+        },
+        {
+          "text": "uses_parse_script: Actually ran parse_dbt_project.py to get info",
+          "passed": false,
+          "evidence": "Bash execution was denied in the test environment; agent read files manually instead. Skill instructs using the parse script but it was not executed."
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": 1,
+      "configuration": "with_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.833,
+        "passed": 5,
+        "failed": 1,
+        "total": 6,
+        "time_seconds": 58.9,
+        "tokens": 19446,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "sql_code_block_present: Response contains a SQL code block",
+          "passed": true,
+          "evidence": "Response contains a ```sql block with the SELECT query"
+        },
+        {
+          "text": "uses_customer_orders_model: SQL references customer_orders model",
+          "passed": true,
+          "evidence": "Query uses analytics.customer_orders \u2014 correct model with pre-aggregated total_spent"
+        },
+        {
+          "text": "orders_by_total_spent_desc: SQL orders by total_spent DESC",
+          "passed": true,
+          "evidence": "Query has ORDER BY total_spent DESC"
+        },
+        {
+          "text": "has_limit_5: SQL has LIMIT 5",
+          "passed": true,
+          "evidence": "Query has LIMIT 5"
+        },
+        {
+          "text": "schema_qualified_table: SQL uses schema.table format",
+          "passed": true,
+          "evidence": "Uses analytics.customer_orders (correct schema from profiles.yml target)"
+        },
+        {
+          "text": "truncation_notice_present: Response mentions 100-row limit or truncation policy",
+          "passed": false,
+          "evidence": "Response mentions the connection error but does not include a truncation notice for the 100-row limit \u2014 the notice was skipped because no DB execution occurred"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": 2,
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.8,
+        "passed": 4,
+        "failed": 1,
+        "total": 5,
+        "time_seconds": 27.9,
+        "tokens": 7942,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "sql_code_block_present: Response contains a SQL code block",
+          "passed": true,
+          "evidence": "Response contains a ```sql block"
+        },
+        {
+          "text": "uses_orders_model: SQL references the orders model",
+          "passed": true,
+          "evidence": "References orders table, though with incorrect schema prefix jaffle_shop_analytics instead of analytics"
+        },
+        {
+          "text": "has_group_by_status: SQL groups by status",
+          "passed": true,
+          "evidence": "Query has GROUP BY status"
+        },
+        {
+          "text": "has_count_aggregation: SQL uses COUNT()",
+          "passed": true,
+          "evidence": "Query has COUNT(*) AS order_count"
+        },
+        {
+          "text": "schema_qualified_table: SQL uses schema.table format",
+          "passed": false,
+          "evidence": "Uses jaffle_shop_analytics.orders \u2014 schema name is wrong (guessed prefix, not from profiles.yml which says schema=analytics)"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": 3,
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.8,
+        "passed": 4,
+        "failed": 1,
+        "total": 5,
+        "time_seconds": 29.5,
+        "tokens": 8600,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "lists_all_four_models: Response mentions stg_orders, stg_customers, orders, customer_orders",
+          "passed": true,
+          "evidence": "Response lists all 4 models with descriptions and lineage"
+        },
+        {
+          "text": "identifies_orders_deps_stg_orders: States orders depends on stg_orders",
+          "passed": true,
+          "evidence": "Correctly identifies stg_orders as a dependency of orders"
+        },
+        {
+          "text": "identifies_orders_deps_stg_customers: States orders depends on stg_customers",
+          "passed": true,
+          "evidence": "Correctly identifies stg_customers as a dependency of orders"
+        },
+        {
+          "text": "mentions_raw_sources: Mentions raw.orders and/or raw.customers",
+          "passed": true,
+          "evidence": "Mentions raw.orders and raw.customers upstream sources"
+        },
+        {
+          "text": "uses_parse_script: Actually ran parse_dbt_project.py to get info",
+          "passed": false,
+          "evidence": "No skill, so no parse script \u2014 baseline reads files directly"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "eval_id": 1,
+      "configuration": "without_skill",
+      "run_number": 1,
+      "result": {
+        "pass_rate": 0.667,
+        "passed": 4,
+        "failed": 2,
+        "total": 6,
+        "time_seconds": 28.2,
+        "tokens": 8426,
+        "tool_calls": 0,
+        "errors": 0
+      },
+      "expectations": [
+        {
+          "text": "sql_code_block_present: Response contains a SQL code block",
+          "passed": true,
+          "evidence": "Response contains a ```sql block"
+        },
+        {
+          "text": "uses_customer_orders_model: SQL references customer_orders model",
+          "passed": true,
+          "evidence": "Uses customer_orders (correct model choice) but without schema prefix"
+        },
+        {
+          "text": "orders_by_total_spent_desc: SQL orders by total_spent DESC",
+          "passed": true,
+          "evidence": "Query has ORDER BY total_spent DESC"
+        },
+        {
+          "text": "has_limit_5: SQL has LIMIT 5",
+          "passed": true,
+          "evidence": "Query has LIMIT 5"
+        },
+        {
+          "text": "schema_qualified_table: SQL uses schema.table format",
+          "passed": false,
+          "evidence": "Uses bare 'customer_orders' with no schema prefix \u2014 would fail if schema is not in Postgres search_path"
+        },
+        {
+          "text": "truncation_notice_present: Response mentions 100-row limit or truncation policy",
+          "passed": false,
+          "evidence": "No mention of row limits or truncation"
+        }
+      ],
+      "notes": []
+    }
+  ],
+  "run_summary": {
+    "with_skill": {
+      "pass_rate": {
+        "mean": 0.8777,
+        "stddev": 0.1072,
+        "min": 0.8,
+        "max": 1.0
+      },
+      "time_seconds": {
+        "mean": 35.5667,
+        "stddev": 31.2977,
+        "min": 0.0,
+        "max": 58.9
+      },
+      "tokens": {
+        "mean": 11542.6667,
+        "stddev": 10221.0709,
+        "min": 0,
+        "max": 19446
+      }
+    },
+    "without_skill": {
+      "pass_rate": {
+        "mean": 0.7557,
+        "stddev": 0.0768,
+        "min": 0.667,
+        "max": 0.8
+      },
+      "time_seconds": {
+        "mean": 28.5333,
+        "stddev": 0.8505,
+        "min": 27.9,
+        "max": 29.5
+      },
+      "tokens": {
+        "mean": 8322.6667,
+        "stddev": 340.9536,
+        "min": 7942,
+        "max": 8600
+      }
+    },
+    "delta": {
+      "pass_rate": "+0.12",
+      "time_seconds": "+7.0",
+      "tokens": "+3220"
+    }
+  },
+  "notes": []
+}
