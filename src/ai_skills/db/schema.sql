@@ -106,6 +106,18 @@ CREATE TABLE IF NOT EXISTS decision_log (
 );
 
 -- ---------------------------------------------------------------------------
+-- Batch jobs  (tracks Anthropic Batches API submissions)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS batch_jobs (
+    id              TEXT PRIMARY KEY,   -- Anthropic batch ID (msgbatch_...)
+    batch_type      TEXT NOT NULL,      -- 'decision' | 'extraction'
+    status          TEXT NOT NULL DEFAULT 'in_progress',
+    request_count   INTEGER NOT NULL DEFAULT 0,
+    submitted_at    TEXT NOT NULL,
+    completed_at    TEXT
+);
+
+-- ---------------------------------------------------------------------------
 -- Amendment proposals
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS amendments (
