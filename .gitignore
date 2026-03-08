@@ -3,3 +3,7 @@
 
 # Claude plans
 .claude/plans/
+*.pyc
+__pycache__/
+*.egg-info/
+.pytest_cache/
