@@ -1,0 +1,409 @@
+"""KMSClient — the main entry point for the regulatory compliance KMS."""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Any
+
+import anthropic
+
+from .db.connection import Database
+from .engine.amendment import AmendmentValidator
+from .engine.decision import DecisionEngine
+from .ingestion.pipeline import IngestionPipeline
+from .storage import DocumentStorage, create_storage_from_env
+from .models.types import (
+    AmendmentValidation,
+    BusinessObject,
+    Condition,
+    Action,
+    DecisionResult,
+    Document,
+    Rule,
+    RuleSource,
+)
+
+DEFAULT_MODEL = "claude-opus-4-6"
+
+
+class KMSClient:
+    """
+    Regulatory compliance knowledge-management and decision-support system.
+
+    Quick start::
+
+        from ai_skills import KMSClient
+
+        kms = KMSClient(db_path="compliance.db")
+        kms.ingest_file("capital_requirements.pdf", title="Basel III Capital Rules")
+
+        result = kms.decide(
+            context={"capital_ratio": 0.09, "leverage_ratio": 0.04},
+            question="Does this institution meet capital requirements?"
+        )
+        print(result.decision)          # "APPROVE"
+        print(result.explanation)
+        for ev in result.evidence:
+            print(ev.doc_title, ev.verbatim)
+    """
+
+    def __init__(
+        self,
+        db_path: str = "kms.db",
+        api_key: str | None = None,
+        model: str = DEFAULT_MODEL,
+        storage: DocumentStorage | None = None,
+    ):
+        resolved_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+        if not resolved_key:
+            raise ValueError(
+                "Anthropic API key required. Pass api_key= or set ANTHROPIC_API_KEY."
+            )
+
+        self._db = Database(db_path).connect()
+        self._client = anthropic.Anthropic(api_key=resolved_key)
+        self._model = model
+        # Use explicitly provided storage, or fall back to env-based config
+        self._storage: DocumentStorage | None = storage if storage is not None else create_storage_from_env()
+        self._ingestion = IngestionPipeline(self._db, self._client, model, storage=self._storage)
+        self._engine = DecisionEngine(self._db, self._client, model)
+        self._validator = AmendmentValidator(self._db, self._client, model)
+
+    @property
+    def storage(self) -> DocumentStorage | None:
+        """The configured document storage backend, or None if disabled."""
+        return self._storage
+
+    def close(self):
+        self._db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    # ------------------------------------------------------------------
+    # Ingestion
+    # ------------------------------------------------------------------
+
+    def ingest_file(
+        self,
+        file_path: str,
+        title: str | None = None,
+        doc_type: str = "policy",
+    ) -> Document:
+        """
+        Ingest a document file (PDF or plain text).
+
+        Claude extracts business objects and decision rules from each chunk and
+        stores them with full provenance back to the source text.
+
+        Args:
+            file_path: Path to a .pdf or text file.
+            title:     Human-readable document title (defaults to filename).
+            doc_type:  One of: policy | guidance | regulation | event | analytics.
+
+        Returns:
+            The stored Document record.
+        """
+        doc_id = self._ingestion.ingest_file(file_path, title=title, doc_type=doc_type)
+        return self._get_document(doc_id)
+
+    def ingest_text(
+        self,
+        text: str,
+        title: str,
+        doc_type: str = "policy",
+        source: str = "manual",
+    ) -> Document:
+        """
+        Ingest a text string directly.
+
+        Args:
+            text:     Raw document text.
+            title:    Human-readable title.
+            doc_type: Document type.
+            source:   Source identifier (for the filename field).
+
+        Returns:
+            The stored Document record.
+        """
+        doc_id = self._ingestion.ingest_text(text, title=title, doc_type=doc_type, source=source)
+        return self._get_document(doc_id)
+
+    # ------------------------------------------------------------------
+    # Decision queries
+    # ------------------------------------------------------------------
+
+    def decide(
+        self,
+        context: dict[str, Any],
+        question: str = "",
+        object_type: str | None = None,
+    ) -> DecisionResult:
+        """
+        Evaluate all active rules against a context and return a full decision trace.
+
+        The result includes:
+        - ``decision`` — the final outcome (e.g. "APPROVE", "DENY", "ESCALATE")
+        - ``decision_path`` — each rule evaluated, whether it fired, and what outcome it produced
+        - ``evidence`` — verbatim quotes from source documents supporting each rule
+        - ``explanation`` — plain-language summary generated by Claude
+
+        Args:
+            context:     Dict of field→value facts (e.g. ``{"capital_ratio": 0.09}``).
+            question:    Optional question to guide the explanation.
+            object_type: Only evaluate rules for this object type (optional filter).
+
+        Returns:
+            :class:`DecisionResult`
+        """
+        return self._engine.query(context, question=question, object_type=object_type)
+
+    # ------------------------------------------------------------------
+    # Knowledge inspection
+    # ------------------------------------------------------------------
+
+    def list_documents(self) -> list[Document]:
+        """List all ingested documents."""
+        rows = self._db.fetchall("SELECT * FROM documents ORDER BY ingested_at DESC")
+        docs = []
+        for row in rows:
+            count_row = self._db.fetchone(
+                "SELECT COUNT(*) AS n FROM chunks WHERE document_id=?", (row["id"],)
+            )
+            docs.append(Document(
+                id=row["id"],
+                filename=row["filename"],
+                title=row["title"],
+                doc_type=row["doc_type"],
+                content=row["content"],
+                metadata=self._db.from_json(row["metadata"]) or {},
+                ingested_at=datetime.fromisoformat(row["ingested_at"]),
+                chunk_count=count_row["n"] if count_row else 0,
+                storage_uri=row["storage_uri"] if row["storage_uri"] else None,
+            ))
+        return docs
+
+    def list_business_objects(
+        self,
+        object_type: str | None = None,
+        active_only: bool = True,
+    ) -> list[BusinessObject]:
+        """List extracted business objects (domain entities with attributes)."""
+        sql = "SELECT * FROM business_objects"
+        params: list = []
+        wheres: list[str] = []
+        if active_only:
+            wheres.append("valid_to IS NULL")
+        if object_type:
+            wheres.append("object_type=?")
+            params.append(object_type)
+        if wheres:
+            sql += " WHERE " + " AND ".join(wheres)
+        sql += " ORDER BY name"
+
+        rows = self._db.fetchall(sql, tuple(params))
+        objects = []
+        for row in rows:
+            src_rows = self._db.fetchall(
+                "SELECT chunk_id FROM object_sources WHERE object_id=?", (row["id"],)
+            )
+            objects.append(BusinessObject(
+                id=row["id"],
+                name=row["name"],
+                object_type=row["object_type"],
+                description=row["description"],
+                attributes=self._db.from_json(row["attributes"]) or {},
+                version=row["version"],
+                valid_from=datetime.fromisoformat(row["valid_from"]).date(),
+                valid_to=datetime.fromisoformat(row["valid_to"]).date() if row["valid_to"] else None,
+                source_chunks=[r["chunk_id"] for r in src_rows],
+                created_at=datetime.fromisoformat(row["created_at"]),
+                updated_at=datetime.fromisoformat(row["updated_at"]),
+            ))
+        return objects
+
+    def list_rules(
+        self,
+        object_type: str | None = None,
+        status: str = "active",
+    ) -> list[Rule]:
+        """List decision rules stored in the knowledge base."""
+        sql = "SELECT * FROM rules WHERE status=?"
+        params: list = [status]
+        if object_type:
+            sql += " AND object_type=?"
+            params.append(object_type)
+        sql += " ORDER BY priority DESC, name"
+
+        rows = self._db.fetchall(sql, tuple(params))
+        rules = []
+        for row in rows:
+            sources = self._engine._load_sources(row["id"])
+            rules.append(Rule(
+                id=row["id"],
+                name=row["name"],
+                description=row["description"],
+                object_type=row["object_type"],
+                condition=Condition(**self._db.from_json(row["condition"])),
+                action=Action(**self._db.from_json(row["action"])),
+                priority=row["priority"],
+                status=row["status"],
+                sources=sources,
+                created_at=datetime.fromisoformat(row["created_at"]),
+                updated_at=datetime.fromisoformat(row["updated_at"]),
+            ))
+        return rules
+
+    def get_rule(self, rule_id: str) -> Rule | None:
+        """Fetch a single rule by ID."""
+        return self._validator._load_rule(rule_id)
+
+    # ------------------------------------------------------------------
+    # Amendment workflow
+    # ------------------------------------------------------------------
+
+    def validate_amendment(
+        self,
+        rule_id: str,
+        proposed_change: dict[str, Any],
+        rationale: str = "",
+    ) -> AmendmentValidation:
+        """
+        Propose an amendment to a rule and receive a structured validation report.
+
+        Claude analyses the proposed change for:
+        - Logical conflicts with other active rules in the same domain
+        - Decision scenarios whose outcome would change
+        - Unintended side effects and coverage gaps
+        - Recommendations for safe implementation
+
+        Args:
+            rule_id:         ID of the rule to amend.
+            proposed_change: Dict describing the change (see examples below).
+            rationale:       Optional explanation of why the change is needed.
+
+        Returns:
+            :class:`AmendmentValidation` with ``is_valid``, ``conflicts``,
+            ``scenario_impacts``, ``side_effects``, and ``recommendations``.
+
+        Examples::
+
+            # Change the threshold in a rule's condition
+            kms.validate_amendment(
+                rule_id="...",
+                proposed_change={
+                    "condition": {
+                        "type": "comparison",
+                        "field": "capital_ratio",
+                        "operator": ">=",
+                        "value": 0.10,          # was 0.08
+                        "description": "Capital ratio must be at least 10%"
+                    }
+                },
+                rationale="Updated regulatory guidance requires 10% minimum"
+            )
+
+            # Change the outcome
+            kms.validate_amendment(
+                rule_id="...",
+                proposed_change={"action": {"outcome": "CONDITIONAL", "outcome_detail": "Requires board sign-off"}},
+            )
+        """
+        return self._validator.validate(rule_id, proposed_change, rationale)
+
+    def apply_amendment(self, amendment_id: str) -> str:
+        """
+        Apply a previously validated amendment.
+
+        Updates the target rule in-place and marks the amendment as applied.
+
+        Args:
+            amendment_id: ID returned from :meth:`validate_amendment`.
+
+        Returns:
+            The ID of the updated rule.
+        """
+        return self._validator.apply(amendment_id)
+
+    def list_amendments(self, status: str | None = None) -> list[dict]:
+        """List amendment proposals, optionally filtered by status."""
+        sql = "SELECT id, rule_id, rationale, status, created_at FROM amendments"
+        params: tuple = ()
+        if status:
+            sql += " WHERE status=?"
+            params = (status,)
+        sql += " ORDER BY created_at DESC"
+        return [dict(row) for row in self._db.fetchall(sql, params)]
+
+    def get_document_bytes(self, doc_id: str) -> tuple[bytes, str, str]:
+        """
+        Download the original binary of a document from object storage.
+
+        Returns:
+            (bytes, filename, content_type) tuple.
+
+        Raises:
+            ValueError: if no storage backend is configured.
+            FileNotFoundError: if the document has no stored binary (ingested
+                via ``ingest_text`` before storage was configured, or storage
+                was disabled at ingest time).
+        """
+        if self._storage is None:
+            raise ValueError(
+                "No storage backend configured. Set KMS_STORAGE_BACKEND env var "
+                "or pass storage= to KMSClient."
+            )
+        doc = self._get_document(doc_id)
+        if not doc.storage_uri:
+            raise FileNotFoundError(
+                f"Document {doc_id!r} has no stored binary "
+                "(it was ingested without a storage backend)."
+            )
+        import mimetypes
+        content_type = mimetypes.guess_type(doc.filename)[0] or "application/octet-stream"
+        data = self._storage.download(doc.storage_uri)
+        return data, doc.filename, content_type
+
+    def get_document_download_url(self, doc_id: str, expires_in: int = 3600) -> str:
+        """
+        Return a presigned/direct URL to download the original binary.
+
+        For S3 backends this is a time-limited HTTPS URL.
+        For local storage this is a ``file://`` URI — use
+        :meth:`get_document_bytes` + the API download endpoint instead.
+
+        Raises:
+            ValueError: if no storage backend is configured.
+            FileNotFoundError: if the document has no stored binary.
+        """
+        if self._storage is None:
+            raise ValueError("No storage backend configured.")
+        doc = self._get_document(doc_id)
+        if not doc.storage_uri:
+            raise FileNotFoundError(f"Document {doc_id!r} has no stored binary.")
+        return self._storage.presigned_url(doc.storage_uri, expires_in=expires_in)
+
+    # ------------------------------------------------------------------
+    # Private
+    # ------------------------------------------------------------------
+
+    def _get_document(self, doc_id: str) -> Document:
+        row = self._db.fetchone("SELECT * FROM documents WHERE id=?", (doc_id,))
+        count_row = self._db.fetchone(
+            "SELECT COUNT(*) AS n FROM chunks WHERE document_id=?", (doc_id,)
+        )
+        return Document(
+            id=row["id"],
+            filename=row["filename"],
+            title=row["title"],
+            doc_type=row["doc_type"],
+            content=row["content"],
+            metadata=self._db.from_json(row["metadata"]) or {},
+            ingested_at=datetime.fromisoformat(row["ingested_at"]),
+            chunk_count=count_row["n"] if count_row else 0,
+            storage_uri=row["storage_uri"] if row["storage_uri"] else None,
+        )
