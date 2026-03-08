@@ -9,11 +9,12 @@ from typing import Any, Optional
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .batch import BatchProcessor, BatchResult, BatchStatus, DecisionRequest, ExtractionRequest
 from .client import KMSClient
+from .storage import create_storage_from_env
 from .db.connection import Database
 from .models.types import (
     AmendmentValidation,
@@ -97,9 +98,10 @@ async def lifespan(app: FastAPI):
     api_key = _require_api_key()
     model = os.environ.get("KMS_MODEL", "claude-opus-4-6")
 
+    storage = create_storage_from_env()  # None if KMS_STORAGE_BACKEND not set
     db = Database(db_path).connect()
     client = anthropic.Anthropic(api_key=api_key)
-    kms = KMSClient(db_path=db_path, api_key=api_key, model=model)
+    kms = KMSClient(db_path=db_path, api_key=api_key, model=model, storage=storage)
     batch_processor = BatchProcessor(db=db, client=client, model=model)
 
     app.state.kms = kms
@@ -180,6 +182,59 @@ def ingest_text(
 def list_documents(kms: KMSClient = Depends(get_kms)):
     """List all ingested documents."""
     return kms.list_documents()
+
+
+@app.get("/documents/{doc_id}/download", tags=["documents"])
+def download_document(doc_id: str, kms: KMSClient = Depends(get_kms)):
+    """
+    Stream the original document binary (PDF or text file).
+
+    Requires a storage backend to be configured (`KMS_STORAGE_BACKEND` env var).
+    Returns the raw bytes with the appropriate `Content-Type` header and a
+    `Content-Disposition: attachment` header for browser downloads.
+    """
+    try:
+        data, filename, content_type = kms.get_document_bytes(doc_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    import io
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/documents/{doc_id}/download-url", tags=["documents"])
+def document_download_url(
+    doc_id: str,
+    expires_in: int = Query(3600, description="URL expiry in seconds (S3 only)"),
+    kms: KMSClient = Depends(get_kms),
+):
+    """
+    Get a presigned download URL for the original document binary.
+
+    For S3 backends this is a time-limited HTTPS URL valid for `expires_in` seconds.
+    For local storage the `file://` URI is returned — use the `/download` endpoint
+    for HTTP access instead.
+
+    Requires a storage backend to be configured.
+    """
+    try:
+        url = kms.get_document_download_url(doc_id, expires_in=expires_in)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return {"doc_id": doc_id, "url": url, "expires_in": expires_in}
 
 
 # ---------------------------------------------------------------------------

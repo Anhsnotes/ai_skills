@@ -21,6 +21,7 @@ class Document(BaseModel):
     metadata: dict = Field(default_factory=dict)
     ingested_at: datetime
     chunk_count: int = 0
+    storage_uri: Optional[str] = None  # file:// or s3:// URI of the original binary
 
 
 class Chunk(BaseModel):

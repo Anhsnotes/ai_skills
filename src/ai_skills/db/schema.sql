@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS documents (
     doc_type    TEXT NOT NULL DEFAULT 'policy',   -- policy | guidance | regulation | event | analytics
     content     TEXT NOT NULL,
     metadata    TEXT NOT NULL DEFAULT '{}',        -- JSON
-    ingested_at TEXT NOT NULL
+    ingested_at TEXT NOT NULL,
+    storage_uri TEXT                               -- file:// or s3:// URI of the original binary, NULL if not stored
 );
 
 -- ---------------------------------------------------------------------------

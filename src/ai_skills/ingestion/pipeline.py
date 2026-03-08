@@ -9,6 +9,7 @@ from pathlib import Path
 import anthropic
 
 from ..db.connection import Database
+from ..storage import DocumentStorage
 from ..models.types import (
     Condition,
     Action,
@@ -20,10 +21,17 @@ from .extractor import extract_from_chunk
 
 
 class IngestionPipeline:
-    def __init__(self, db: Database, client: anthropic.Anthropic, model: str):
+    def __init__(
+        self,
+        db: Database,
+        client: anthropic.Anthropic,
+        model: str,
+        storage: DocumentStorage | None = None,
+    ):
         self.db = db
         self.client = client
         self.model = model
+        self.storage = storage
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -40,12 +48,28 @@ class IngestionPipeline:
         raw_chunks = load_text(file_path)
         resolved_title = title or path.stem.replace("_", " ").title()
         full_text = "\n\n".join(c.text for c in raw_chunks)
+
+        # Upload original binary to object storage (if configured)
+        doc_id = str(uuid.uuid4())
+        storage_uri: str | None = None
+        if self.storage is not None:
+            raw_bytes = path.read_bytes()
+            import mimetypes
+            content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            storage_uri = self.storage.upload(
+                data=raw_bytes,
+                key=f"{doc_id}/{path.name}",
+                content_type=content_type,
+            )
+
         return self._ingest(
+            doc_id=doc_id,
             filename=path.name,
             title=resolved_title,
             doc_type=doc_type,
             content=full_text,
             raw_chunks=raw_chunks,
+            storage_uri=storage_uri,
         )
 
     def ingest_text(
@@ -57,27 +81,49 @@ class IngestionPipeline:
     ) -> str:
         """Ingest a plain-text string.  Returns the new document ID."""
         raw_chunks = chunk_text_string(text)
+
+        doc_id = str(uuid.uuid4())
+        storage_uri: str | None = None
+        if self.storage is not None:
+            storage_uri = self.storage.upload(
+                data=text.encode("utf-8"),
+                key=f"{doc_id}/{source}.txt",
+                content_type="text/plain; charset=utf-8",
+            )
+
         return self._ingest(
+            doc_id=doc_id,
             filename=source,
             title=title,
             doc_type=doc_type,
             content=text,
             raw_chunks=raw_chunks,
+            storage_uri=storage_uri,
         )
 
     # ------------------------------------------------------------------
     # Core ingestion logic
     # ------------------------------------------------------------------
 
-    def _ingest(self, filename, title, doc_type, content, raw_chunks) -> str:
-        doc_id = str(uuid.uuid4())
+    def _ingest(
+        self,
+        filename,
+        title,
+        doc_type,
+        content,
+        raw_chunks,
+        doc_id: str | None = None,
+        storage_uri: str | None = None,
+    ) -> str:
+        if doc_id is None:
+            doc_id = str(uuid.uuid4())
         now = datetime.utcnow().isoformat()
 
         # 1. Store document
         self.db.execute(
-            "INSERT INTO documents (id, filename, title, doc_type, content, metadata, ingested_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (doc_id, filename, title, doc_type, content, "{}", now),
+            "INSERT INTO documents (id, filename, title, doc_type, content, metadata, ingested_at, storage_uri) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (doc_id, filename, title, doc_type, content, "{}", now, storage_uri),
         )
 
         # 2. Store chunks

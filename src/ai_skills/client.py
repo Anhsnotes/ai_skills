@@ -12,6 +12,7 @@ from .db.connection import Database
 from .engine.amendment import AmendmentValidator
 from .engine.decision import DecisionEngine
 from .ingestion.pipeline import IngestionPipeline
+from .storage import DocumentStorage, create_storage_from_env
 from .models.types import (
     AmendmentValidation,
     BusinessObject,
@@ -52,6 +53,7 @@ class KMSClient:
         db_path: str = "kms.db",
         api_key: str | None = None,
         model: str = DEFAULT_MODEL,
+        storage: DocumentStorage | None = None,
     ):
         resolved_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
         if not resolved_key:
@@ -62,9 +64,16 @@ class KMSClient:
         self._db = Database(db_path).connect()
         self._client = anthropic.Anthropic(api_key=resolved_key)
         self._model = model
-        self._ingestion = IngestionPipeline(self._db, self._client, model)
+        # Use explicitly provided storage, or fall back to env-based config
+        self._storage: DocumentStorage | None = storage if storage is not None else create_storage_from_env()
+        self._ingestion = IngestionPipeline(self._db, self._client, model, storage=self._storage)
         self._engine = DecisionEngine(self._db, self._client, model)
         self._validator = AmendmentValidator(self._db, self._client, model)
+
+    @property
+    def storage(self) -> DocumentStorage | None:
+        """The configured document storage backend, or None if disabled."""
+        return self._storage
 
     def close(self):
         self._db.close()
@@ -174,6 +183,7 @@ class KMSClient:
                 metadata=self._db.from_json(row["metadata"]) or {},
                 ingested_at=datetime.fromisoformat(row["ingested_at"]),
                 chunk_count=count_row["n"] if count_row else 0,
+                storage_uri=row["storage_uri"] if row["storage_uri"] else None,
             ))
         return docs
 
@@ -329,6 +339,54 @@ class KMSClient:
         sql += " ORDER BY created_at DESC"
         return [dict(row) for row in self._db.fetchall(sql, params)]
 
+    def get_document_bytes(self, doc_id: str) -> tuple[bytes, str, str]:
+        """
+        Download the original binary of a document from object storage.
+
+        Returns:
+            (bytes, filename, content_type) tuple.
+
+        Raises:
+            ValueError: if no storage backend is configured.
+            FileNotFoundError: if the document has no stored binary (ingested
+                via ``ingest_text`` before storage was configured, or storage
+                was disabled at ingest time).
+        """
+        if self._storage is None:
+            raise ValueError(
+                "No storage backend configured. Set KMS_STORAGE_BACKEND env var "
+                "or pass storage= to KMSClient."
+            )
+        doc = self._get_document(doc_id)
+        if not doc.storage_uri:
+            raise FileNotFoundError(
+                f"Document {doc_id!r} has no stored binary "
+                "(it was ingested without a storage backend)."
+            )
+        import mimetypes
+        content_type = mimetypes.guess_type(doc.filename)[0] or "application/octet-stream"
+        data = self._storage.download(doc.storage_uri)
+        return data, doc.filename, content_type
+
+    def get_document_download_url(self, doc_id: str, expires_in: int = 3600) -> str:
+        """
+        Return a presigned/direct URL to download the original binary.
+
+        For S3 backends this is a time-limited HTTPS URL.
+        For local storage this is a ``file://`` URI — use
+        :meth:`get_document_bytes` + the API download endpoint instead.
+
+        Raises:
+            ValueError: if no storage backend is configured.
+            FileNotFoundError: if the document has no stored binary.
+        """
+        if self._storage is None:
+            raise ValueError("No storage backend configured.")
+        doc = self._get_document(doc_id)
+        if not doc.storage_uri:
+            raise FileNotFoundError(f"Document {doc_id!r} has no stored binary.")
+        return self._storage.presigned_url(doc.storage_uri, expires_in=expires_in)
+
     # ------------------------------------------------------------------
     # Private
     # ------------------------------------------------------------------
@@ -347,4 +405,5 @@ class KMSClient:
             metadata=self._db.from_json(row["metadata"]) or {},
             ingested_at=datetime.fromisoformat(row["ingested_at"]),
             chunk_count=count_row["n"] if count_row else 0,
+            storage_uri=row["storage_uri"] if row["storage_uri"] else None,
         )

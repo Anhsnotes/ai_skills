@@ -44,7 +44,17 @@ class Database:
 
     def _apply_schema(self):
         self.conn.executescript(_SCHEMA.read_text())
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self):
+        """Apply additive migrations for databases created before schema changes."""
+        existing = {
+            row[1]
+            for row in self.conn.execute("PRAGMA table_info(documents)").fetchall()
+        }
+        if "storage_uri" not in existing:
+            self.conn.execute("ALTER TABLE documents ADD COLUMN storage_uri TEXT")
 
     # ------------------------------------------------------------------
     # Generic helpers
